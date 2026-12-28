@@ -157,6 +157,19 @@
     text-decoration:underline;cursor:pointer;text-align:center;padding:6px;
   }
   .phone-toggle-link:hover{color:var(--gold);}
+  #familyPanel{
+    width:min(420px,92vw);margin-top:14px;padding:16px;border-radius:14px;
+    border:1px solid rgba(201,154,60,0.5);background:rgba(246,243,234,0.07);
+    font-family:'Helvetica Neue',Arial,sans-serif;
+  }
+  #familyPanel h3{margin:0 0 4px;font-family:Georgia,serif;font-weight:400;font-size:18px;color:var(--paper);}
+  #familyPanel .fam-note{font-size:12.5px;color:rgba(246,243,234,0.65);margin-bottom:10px;line-height:1.45;}
+  #familyPanel .fam-row{padding:10px 12px;margin-bottom:6px;border-radius:10px;background:rgba(246,243,234,0.08);font-size:15px;cursor:pointer;}
+  #familyPanel .fam-row input{width:20px;height:20px;}
+  #familyPanel .fam-skip{display:block;width:100%;margin-top:8px;background:none;border:none;color:rgba(246,243,234,0.7);font-size:13px;text-decoration:underline;cursor:pointer;padding:8px;}
+  #familyPanel .fam-msg{padding:10px 12px;border-radius:10px;font-size:14px;margin-top:8px;}
+  #familyPanel .fam-msg.ok{background:rgba(47,122,79,0.18);border:1px solid var(--good);}
+  #familyPanel .fam-msg.err{background:rgba(166,60,60,0.18);border:1px solid var(--bad);}
 </style>
 </head>
 <body>
@@ -206,6 +219,9 @@
     <button class="submit-btn" onclick="submitPhoneCheckIn()">Check In</button>
   </div>
   <div id="phoneCheckInStatus" style="display:none;margin-top:14px;width:min(420px,92vw);"></div>
+
+  <!-- NEW, ADDITIVE — family check-in offer; filled in by showFamilyOffer() -->
+  <div id="familyPanel" style="display:none;"></div>
 </div>
 
 <div id="visitorMode" style="display:none;">
@@ -10374,7 +10390,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
    CONFIGURATION — set this to your deployed Apps Script Web App URL
    (Deploy > New deployment > Web app in the Apps Script editor).
    ===================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwnYE4mGKBnW-nGDXV4VBKJsDW5qGZP-ceJF4JMtiCwCsZsWDilejBItk6HvgqMWOyl/exec';
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxl3JEVSfHQC4DM6Vo6141Mkkr2Ugfg83zOCpeQORU/dev';
 
 const video = document.getElementById('preview');
 const statusBox = document.getElementById('status');
@@ -10431,6 +10447,7 @@ function tick(){
 }
 
 async function handleScan(rawPayload){
+  hideFamilyOffer();
   scanning = false;
   setStatus('', 'Checking…', 'Verifying your QR code.');
 
@@ -10445,6 +10462,7 @@ async function handleScan(rawPayload){
       })
     });
     const data = await res.json();
+    if (data.family) showFamilyOffer(data.family);
 
     if (data.success){
       setStatus('ok', 'Checked in!', data.lateStatus === 'Late'
@@ -10674,6 +10692,7 @@ async function submitPhoneCheckIn() {
     return;
   }
 
+  hideFamilyOffer();
   statusEl.style.display = 'block';
   statusEl.className = '';
   statusEl.innerHTML = '<strong>Checking…</strong>';
@@ -10699,6 +10718,7 @@ async function submitPhoneCheckIn() {
       body: JSON.stringify(payload)
     });
     const data = await res.json();
+    if (data.family) showFamilyOffer(data.family);
 
     if (data.success) {
       statusEl.className = 'ok';
@@ -10713,6 +10733,70 @@ async function submitPhoneCheckIn() {
   } catch (err) {
     statusEl.className = 'err';
     statusEl.innerHTML = '<strong>Connection problem</strong><span>Could not reach the server. Please see an usher.</span>';
+  }
+}
+
+/* =====================================================================
+   NEW, ADDITIVE — Family check-in. After a member checks in, the server
+   may offer the other members of their Family Group. The person ticks
+   ONLY those who are actually with them today (a spouse or child might
+   not be at church) and taps "Check in selected". Nothing is ticked by
+   default, and "No one else today" simply dismisses the panel.
+   ===================================================================== */
+let familyToken = null;
+
+function famEsc(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+function hideFamilyOffer() {
+  familyToken = null;
+  const p = document.getElementById('familyPanel');
+  if (p) { p.style.display = 'none'; p.innerHTML = ''; }
+}
+
+function showFamilyOffer(offer) {
+  if (!offer || !offer.members || !offer.members.length) return;
+  familyToken = offer.token;
+  const p = document.getElementById('familyPanel');
+  p.innerHTML =
+    '<h3>Is your family with you today?</h3>' +
+    '<div class="fam-note">Tick <strong>only</strong> the people who are here with you right now. Anyone not ticked will not be checked in.</div>' +
+    '<div id="famList">' + offer.members.map(m =>
+      '<label class="fam-row checkbox-row"><input type="checkbox" value="' + famEsc(m.memberId) + '"> ' + famEsc(m.name) + '</label>').join('') + '</div>' +
+    '<button class="submit-btn" style="margin-top:10px;width:100%;" onclick="submitFamilyCheckIn()">Check in selected</button>' +
+    '<button class="fam-skip" onclick="hideFamilyOffer()">No one else today</button>' +
+    '<div id="famResult"></div>';
+  p.style.display = 'block';
+  p.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function submitFamilyCheckIn() {
+  const resultEl = document.getElementById('famResult');
+  const ids = Array.from(document.querySelectorAll('#famList input:checked')).map(i => i.value);
+  if (!ids.length) {
+    resultEl.innerHTML = '<div class="fam-msg err">Please tick at least one person, or tap "No one else today".</div>';
+    return;
+  }
+  resultEl.innerHTML = '<div class="fam-msg">Checking in…</div>';
+  try {
+    const res = await fetch(WEB_APP_URL, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'checkinFamily', token: familyToken, memberIds: ids, device: navigator.userAgent })
+    });
+    const data = await res.json();
+    if (data.success) {
+      // remove the people just checked in, keep anyone not ticked in case they arrive later
+      document.querySelectorAll('#famList input:checked').forEach(i => i.closest('label').remove());
+      resultEl.innerHTML = '<div class="fam-msg ok"><strong>Done.</strong> Checked in: ' + famEsc((data.names || []).join(', ') || 'selected members') + '. God bless your family.</div>';
+      if (!document.querySelector('#famList input')) {
+        setTimeout(hideFamilyOffer, 3500);
+      }
+    } else {
+      resultEl.innerHTML = '<div class="fam-msg err">' + famEsc(data.reason || 'Could not check in. Please see an usher.') + '</div>';
+    }
+  } catch (err) {
+    resultEl.innerHTML = '<div class="fam-msg err">Could not reach the server. Please see an usher.</div>';
   }
 }
 </script>
